@@ -170,10 +170,7 @@ final class CourseHelperTabBarController: UITabBarController, UITabBarController
     addChild(flutterViewController)
     let flutterView = flutterViewController.view!
     flutterView.translatesAutoresizingMaskIntoConstraints = false
-    // 放到最底层，让系统占位页与 Liquid Glass TabBar 容器自然盖在 Flutter 之上。
-    // 之前在 FlutterView 之上再 bring 单个 tabBar，会盖住 iOS 26 的悬浮 TabBar 容器，
-    // 导致底部 Tab 栏直接消失。
-    view.insertSubview(flutterView, at: 0)
+    view.addSubview(flutterView)
     NSLayoutConstraint.activate([
       flutterView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
       flutterView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
@@ -185,11 +182,37 @@ final class CourseHelperTabBarController: UITabBarController, UITabBarController
     reportSafeAreaTop(force: true)
   }
 
+  /// 找到 UITabBarController 内部承载悬浮 TabBar 的最外层容器。
+  /// iOS 26 的 Liquid Glass TabBar 不是直接挂在 controller.view 上，
+  /// 直接 bringSubviewToFront(tabBar) 只会调整容器内部层级，容器本身仍被 FlutterView 盖住。
+  private func topLevelTabBarContainer() -> UIView? {
+    var current: UIView? = tabBar
+    while let v = current, let parent = v.superview {
+      if parent === view { return v }
+      current = parent
+    }
+    return nil
+  }
+
   private func ensureFlutterBehindTabBar() {
     guard isViewLoaded else { return }
-    if view.subviews.first !== flutterViewController.view {
-      view.sendSubviewToBack(flutterViewController.view)
+    let flutterView = flutterViewController.view!
+    guard let container = topLevelTabBarContainer() else {
+      view.bringSubviewToFront(flutterView)
+      return
     }
+    if view.subviews.last !== container {
+      view.bringSubviewToFront(container)
+    }
+    let subs = view.subviews
+    if let fi = subs.firstIndex(of: flutterView),
+       let ci = subs.firstIndex(of: container),
+       fi == ci - 1 {
+      return
+    }
+    // Flutter 必须位于系统占位内容容器之上（否则点击事件被占位页容器拦截），
+    // 同时又必须在悬浮 TabBar 容器之下（否则 TabBar 被盖住）。
+    view.insertSubview(flutterView, belowSubview: container)
   }
 
   // MARK: - 安全区

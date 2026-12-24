@@ -14,6 +14,19 @@ workflows:
         script: flutter pub get
       - name: Align iOS deployment target
         script: cd ios && sed -i '' -E "s/IPHONEOS_DEPLOYMENT_TARGET = [0-9.]+;/IPHONEOS_DEPLOYMENT_TARGET = 15.0;/g" Runner.xcodeproj/project.pbxproj
+      - name: Install CocoaPods dependencies
+        script: |
+          set -e
+          cd ios
+          for i in 1 2 3; do
+            if pod install; then
+              exit 0
+            fi
+            echo "pod install failed (attempt $i), retrying..."
+            rm -rf Pods Podfile.lock
+            sleep 5
+          done
+          exit 1
       - name: Build iOS release without codesign
         script: flutter build ios --release --no-codesign
       - name: Package unsigned IPA

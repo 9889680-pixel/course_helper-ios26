@@ -32,6 +32,9 @@ target 'Runner' do
   use_frameworks!
   use_modular_headers!
   pod 'BMKLocationKit', '2.1.4'
+  # HyphenateChat 依赖 ShengwangInfra_iOS，但其默认从 download.shengwang.cn 下载，
+  # 在海外构建机偶发超时；这里改用仓库内自带的本地 pod，避免 pod install 卡死。
+  pod 'ShengwangInfra_iOS', :path => '../vendor/ShengwangInfra_iOS'
 
   flutter_install_all_ios_pods File.dirname(File.realpath(__FILE__))
 end

@@ -102,10 +102,45 @@ class MyApp extends StatelessWidget {
   }
 
   ThemeData _buildTheme(ColorScheme scheme) {
+    final isDark = scheme.brightness == Brightness.dark;
+    // iOS 系统分组背景 / 卡片 / 文字颜色，避免沿用 Android 的紫色大面积顶栏。
+    final iosBackground =
+        isDark ? const Color(0xFF000000) : const Color(0xFFF2F2F7);
+    final iosCard = isDark ? const Color(0xFF1C1C1E) : Colors.white;
+    final iosLabel =
+        isDark ? const Color(0xFFF5F5F7) : const Color(0xFF1C1C1E);
+
     return ThemeData(
       useMaterial3: true,
       colorScheme: scheme,
-      snackBarTheme: _snackBarTheme(scheme)
+      scaffoldBackgroundColor: iosBackground,
+      canvasColor: iosBackground,
+      appBarTheme: AppBarTheme(
+        backgroundColor: iosBackground,
+        foregroundColor: iosLabel,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        scrolledUnderElevation: 0,
+        centerTitle: false,
+        titleSpacing: 16,
+        toolbarHeight: 48,
+        titleTextStyle: TextStyle(
+          color: iosLabel,
+          fontSize: 26,
+          fontWeight: FontWeight.w700,
+          letterSpacing: -0.3,
+        ),
+        iconTheme: IconThemeData(color: scheme.primary, size: 24),
+        actionsIconTheme: IconThemeData(color: scheme.primary, size: 24),
+      ),
+      cardTheme: CardThemeData(
+        color: iosCard,
+        elevation: 0,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+        ),
+      ),
+      snackBarTheme: _snackBarTheme(scheme),
     );
   }
 

@@ -582,8 +582,6 @@ class _CoursesPageState extends State<CoursesPage> with WidgetsBindingObserver {
     return Scaffold(
       appBar: AppBar(
         title: const Text('课程'),
-        backgroundColor: Theme.of(context).colorScheme.primary,
-        foregroundColor: Colors.white,
         actions: [
           if (PlatformManager().isChaoxing)
             IconButton(

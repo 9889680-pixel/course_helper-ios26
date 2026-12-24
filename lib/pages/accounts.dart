@@ -454,8 +454,6 @@ class _AccountsPageState extends State<AccountsPage> with TickerProviderStateMix
     return Scaffold(
       appBar: AppBar(
         title: const Text('账号'),
-        backgroundColor: Theme.of(context).colorScheme.primary,
-        foregroundColor: Colors.white,
         actions: [
           if (_isMultiSelectMode)
             IconButton(

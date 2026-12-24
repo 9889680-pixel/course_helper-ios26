@@ -116,6 +116,8 @@ class MyApp extends StatelessWidget {
       scaffoldBackgroundColor: iosBackground,
       canvasColor: iosBackground,
       appBarTheme: AppBarTheme(
+        // 参考豆包 iOS 26：系统分组底色、黑色大标题与黑色线性图标，
+        // 顶栏与内容同色，不再出现整条品牌色 Material 顶栏。
         backgroundColor: iosBackground,
         foregroundColor: iosLabel,
         surfaceTintColor: Colors.transparent,
@@ -123,15 +125,18 @@ class MyApp extends StatelessWidget {
         scrolledUnderElevation: 0,
         centerTitle: false,
         titleSpacing: 16,
-        toolbarHeight: 48,
+        toolbarHeight: 52,
+        systemOverlayStyle: isDark
+            ? SystemUiOverlayStyle.light
+            : SystemUiOverlayStyle.dark,
         titleTextStyle: TextStyle(
           color: iosLabel,
-          fontSize: 26,
+          fontSize: 28,
           fontWeight: FontWeight.w700,
-          letterSpacing: -0.3,
+          letterSpacing: -0.4,
         ),
-        iconTheme: IconThemeData(color: scheme.primary, size: 24),
-        actionsIconTheme: IconThemeData(color: scheme.primary, size: 24),
+        iconTheme: IconThemeData(color: iosLabel, size: 24),
+        actionsIconTheme: IconThemeData(color: iosLabel, size: 24),
       ),
       cardTheme: CardThemeData(
         color: iosCard,

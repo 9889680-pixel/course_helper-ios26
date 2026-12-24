@@ -1,0 +1,246 @@
+import Flutter
+import UIKit
+
+@main
+@objc class AppDelegate: FlutterAppDelegate {
+  override func application(
+    _ application: UIApplication,
+    didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
+  ) -> Bool {
+    GeneratedPluginRegistrant.register(with: self)
+    let result = super.application(application, didFinishLaunchingWithOptions: launchOptions)
+
+    // Main.storyboard 先创建 FlutterViewController；这里把它交给原生
+    // UITabBarController 托管，让 iOS 26 直接使用系统 Liquid Glass TabBar。
+    if let window = self.window,
+       let flutterViewController = window.rootViewController as? FlutterViewController {
+      let rootController = CourseHelperTabBarController(flutterViewController: flutterViewController)
+      window.rootViewController = rootController
+      window.makeKeyAndVisible()
+    }
+
+    return result
+  }
+}
+
+/// 只负责显示原生 TabBar 的容器。
+/// 整个 App 仍然只有一个 Flutter 引擎，切换 Tab 时把同一个 FlutterViewController
+/// 移到当前选中的占位控制器下面，这样登录态、推送、弹窗和 Navigator 都不会被重建。
+final class CourseHelperTabBarController: UITabBarController, UITabBarControllerDelegate {
+  private static let channelName = "com.anerycoft.course_helper/native_tab_bar"
+
+  private let flutterViewController: FlutterViewController
+  private let tabChannel: FlutterMethodChannel
+  private let coursesController = UIViewController()
+  private let accountsController = UIViewController()
+
+  private weak var currentHost: UIViewController?
+  private var isNativeTabBarVisible = true
+  private var isChangingTabBarVisibility = false
+  private var lastReportedInset: CGFloat = -1
+
+  init(flutterViewController: FlutterViewController) {
+    self.flutterViewController = flutterViewController
+    self.tabChannel = FlutterMethodChannel(
+      name: CourseHelperTabBarController.channelName,
+      binaryMessenger: flutterViewController.binaryMessenger
+    )
+    super.init(nibName: nil, bundle: nil)
+  }
+
+  required init?(coder: NSCoder) {
+    fatalError("init(coder:) has not been implemented")
+  }
+
+  override func viewDidLoad() {
+    super.viewDidLoad()
+
+    view.backgroundColor = .systemBackground
+    coursesController.view.backgroundColor = .clear
+    accountsController.view.backgroundColor = .clear
+
+    configureTabs()
+    delegate = self
+    setupChannel()
+    attachFlutter(to: selectedViewController ?? coursesController)
+  }
+
+  private func configureTabs() {
+    // 与 Flutter 端 ColorScheme.fromSeed(Colors.deepPurple) 的 primary 保持一致。
+    tabBar.tintColor = UIColor { trait in
+      if trait.userInterfaceStyle == .dark {
+        return UIColor(red: 0xD0 / 255.0, green: 0xBC / 255.0, blue: 0xFF / 255.0, alpha: 1)
+      }
+      return UIColor(red: 0x67 / 255.0, green: 0x50 / 255.0, blue: 0xA4 / 255.0, alpha: 1)
+    }
+
+#if compiler(>=6.0)
+    if #available(iOS 18.0, *) {
+      mode = .tabBar
+    }
+
+    if #available(iOS 18.0, *) {
+      let courses = coursesController
+      let accounts = accountsController
+      let coursesTab = UITab(
+        title: "课程",
+        image: UIImage(systemName: "graduationcap.fill"),
+        identifier: "courses"
+      ) { _ in courses }
+      let accountsTab = UITab(
+        title: "账号",
+        image: UIImage(systemName: "person.crop.circle.fill"),
+        identifier: "accounts"
+      ) { _ in accounts }
+
+      tabs = [coursesTab, accountsTab]
+      selectedIndex = 0
+      return
+    }
+#endif
+
+    // iOS 15 - 17 的兼容路径（同样走系统 UITabBarController）。
+    coursesController.tabBarItem = UITabBarItem(
+      title: "课程",
+      image: UIImage(systemName: "graduationcap.fill"),
+      tag: 0
+    )
+    accountsController.tabBarItem = UITabBarItem(
+      title: "账号",
+      image: UIImage(systemName: "person.crop.circle.fill"),
+      tag: 1
+    )
+    viewControllers = [coursesController, accountsController]
+    selectedIndex = 0
+  }
+
+  private func setupChannel() {
+    tabChannel.setMethodCallHandler { [weak self] call, result in
+      guard let self = self else {
+        result(nil)
+        return
+      }
+
+      switch call.method {
+      case "getTabBarHeight":
+        result(Double(self.currentTabBarInset()))
+      case "setTabBarVisible":
+        let visible = (call.arguments as? Bool) ?? true
+        self.setNativeTabBarVisible(visible, animated: true)
+        result(nil)
+      case "selectTab":
+        guard let index = call.arguments as? Int,
+              let controllers = self.viewControllers,
+              index >= 0,
+              index < controllers.count else {
+          result(nil)
+          return
+        }
+        self.selectedIndex = index
+        self.attachFlutter(to: controllers[index])
+        result(nil)
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
+  }
+
+  // MARK: - UITabBarControllerDelegate
+
+  func tabBarController(_ tabBarController: UITabBarController, didSelect viewController: UIViewController) {
+    attachFlutter(to: viewController)
+    tabChannel.invokeMethod("selectTab", arguments: selectedIndex)
+    reportTabBarInset(force: true)
+  }
+
+  // MARK: - Flutter 宿主
+
+  private func attachFlutter(to host: UIViewController) {
+    guard currentHost !== host else { return }
+
+    if flutterViewController.parent != nil {
+      flutterViewController.willMove(toParent: nil)
+      flutterViewController.view.removeFromSuperview()
+      flutterViewController.removeFromParent()
+    }
+
+    host.loadViewIfNeeded()
+    host.addChild(flutterViewController)
+
+    let flutterView = flutterViewController.view!
+    flutterView.translatesAutoresizingMaskIntoConstraints = false
+    host.view.addSubview(flutterView)
+    NSLayoutConstraint.activate([
+      flutterView.leadingAnchor.constraint(equalTo: host.view.leadingAnchor),
+      flutterView.trailingAnchor.constraint(equalTo: host.view.trailingAnchor),
+      flutterView.topAnchor.constraint(equalTo: host.view.topAnchor),
+      flutterView.bottomAnchor.constraint(equalTo: host.view.bottomAnchor),
+    ])
+
+    flutterViewController.didMove(toParent: host)
+    currentHost = host
+  }
+
+  // MARK: - 高度同步与显隐
+
+  override func viewDidLayoutSubviews() {
+    super.viewDidLayoutSubviews()
+    reportTabBarInset()
+  }
+
+  private func currentTabBarInset() -> CGFloat {
+    guard isViewLoaded,
+          isNativeTabBarVisible,
+          !tabBar.isHidden,
+          view.bounds.height > 0 else {
+      return 0
+    }
+
+    let tabFrame = tabBar.convert(tabBar.bounds, to: view)
+    guard tabFrame.minY > 0 else { return 0 }
+    return max(0, view.bounds.height - tabFrame.minY)
+  }
+
+  private func reportTabBarInset(force: Bool = false) {
+    guard isViewLoaded else { return }
+    if isChangingTabBarVisibility && !force { return }
+    let inset = currentTabBarInset()
+    if force || abs(inset - lastReportedInset) > 0.5 {
+      lastReportedInset = inset
+      tabChannel.invokeMethod("setTabBarHeight", arguments: Double(inset))
+    }
+  }
+
+  private func setNativeTabBarVisible(_ visible: Bool, animated: Bool) {
+    let changed = isNativeTabBarVisible != visible
+    isNativeTabBarVisible = visible
+
+    if changed {
+      isChangingTabBarVisibility = animated
+      if #available(iOS 18.0, *) {
+        setTabBarHidden(!visible, animated: animated)
+      } else if animated {
+        UIView.animate(withDuration: 0.2, animations: {
+          self.tabBar.alpha = visible ? 1 : 0
+        }, completion: { _ in
+          self.tabBar.isHidden = !visible
+        })
+      } else {
+        tabBar.alpha = 1
+        tabBar.isHidden = !visible
+      }
+    }
+
+    if !visible {
+      isChangingTabBarVisibility = false
+      reportTabBarInset(force: true)
+    } else {
+      let delay = animated ? 0.35 : 0.0
+      DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+        guard let self = self else { return }
+        self.isChangingTabBarVisibility = false
+        self.reportTabBarInset(force: true)
+      }
+    }
+  }
+}

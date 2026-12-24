@@ -24,8 +24,10 @@ import UIKit
 }
 
 /// 只负责显示原生 TabBar 的容器。
-/// 整个 App 仍然只有一个 Flutter 引擎，切换 Tab 时把同一个 FlutterViewController
-/// 移到当前选中的占位控制器下面，这样登录态、推送、弹窗和 Navigator 都不会被重建。
+/// 整个 App 仍然只有一个 Flutter 引擎：FlutterViewController 始终挂在
+/// UITabBarController 自己下面，切换 Tab 时只切原生 Tab 并通知 Flutter
+/// 切换 IndexedStack，绝不移动 FlutterViewController，避免 FlutterView
+/// 被移除再加回后渲染表面丢失、页面变白。
 final class CourseHelperTabBarController: UITabBarController, UITabBarControllerDelegate {
   private static let channelName = "com.anerycoft.course_helper/native_tab_bar"
 
@@ -34,7 +36,6 @@ final class CourseHelperTabBarController: UITabBarController, UITabBarController
   private let coursesController = UIViewController()
   private let accountsController = UIViewController()
 
-  private weak var currentHost: UIViewController?
   private var isNativeTabBarVisible = true
   private var isChangingTabBarVisibility = false
   private var lastReportedInset: CGFloat = -1
@@ -58,11 +59,13 @@ final class CourseHelperTabBarController: UITabBarController, UITabBarController
     view.backgroundColor = .systemBackground
     coursesController.view.backgroundColor = .clear
     accountsController.view.backgroundColor = .clear
+    coursesController.view.isUserInteractionEnabled = false
+    accountsController.view.isUserInteractionEnabled = false
 
     configureTabs()
     delegate = self
     setupChannel()
-    attachFlutter(to: selectedViewController ?? coursesController)
+    attachFlutter()
   }
 
   private func configureTabs() {
@@ -137,7 +140,7 @@ final class CourseHelperTabBarController: UITabBarController, UITabBarController
           return
         }
         self.selectedIndex = index
-        self.attachFlutter(to: controllers[index])
+        self.bringFlutterAndTabBarToFront()
         result(nil)
       default:
         result(FlutterMethodNotImplemented)
@@ -148,43 +151,44 @@ final class CourseHelperTabBarController: UITabBarController, UITabBarController
   // MARK: - UITabBarControllerDelegate
 
   func tabBarController(_ tabBarController: UITabBarController, didSelect viewController: UIViewController) {
-    attachFlutter(to: viewController)
+    bringFlutterAndTabBarToFront()
+    DispatchQueue.main.async { [weak self] in
+      self?.bringFlutterAndTabBarToFront()
+    }
     tabChannel.invokeMethod("selectTab", arguments: selectedIndex)
     reportTabBarInset(force: true)
   }
 
   // MARK: - Flutter 宿主
 
-  private func attachFlutter(to host: UIViewController) {
-    guard currentHost !== host else { return }
+  private func attachFlutter() {
+    guard flutterViewController.parent !== self else { return }
 
-    if flutterViewController.parent != nil {
-      flutterViewController.willMove(toParent: nil)
-      flutterViewController.view.removeFromSuperview()
-      flutterViewController.removeFromParent()
-    }
-
-    host.loadViewIfNeeded()
-    host.addChild(flutterViewController)
-
+    addChild(flutterViewController)
     let flutterView = flutterViewController.view!
     flutterView.translatesAutoresizingMaskIntoConstraints = false
-    host.view.addSubview(flutterView)
+    view.addSubview(flutterView)
     NSLayoutConstraint.activate([
-      flutterView.leadingAnchor.constraint(equalTo: host.view.leadingAnchor),
-      flutterView.trailingAnchor.constraint(equalTo: host.view.trailingAnchor),
-      flutterView.topAnchor.constraint(equalTo: host.view.topAnchor),
-      flutterView.bottomAnchor.constraint(equalTo: host.view.bottomAnchor),
+      flutterView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+      flutterView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+      flutterView.topAnchor.constraint(equalTo: view.topAnchor),
+      flutterView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
     ])
+    flutterViewController.didMove(toParent: self)
+    bringFlutterAndTabBarToFront()
+  }
 
-    flutterViewController.didMove(toParent: host)
-    currentHost = host
+  private func bringFlutterAndTabBarToFront() {
+    guard isViewLoaded else { return }
+    view.bringSubviewToFront(flutterViewController.view)
+    view.bringSubviewToFront(tabBar)
   }
 
   // MARK: - 高度同步与显隐
 
   override func viewDidLayoutSubviews() {
     super.viewDidLayoutSubviews()
+    bringFlutterAndTabBarToFront()
     reportTabBarInset()
   }
 

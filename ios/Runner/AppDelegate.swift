@@ -39,6 +39,7 @@ final class CourseHelperTabBarController: UITabBarController, UITabBarController
   private var isNativeTabBarVisible = true
   private var isChangingTabBarVisibility = false
   private var lastReportedInset: CGFloat = -1
+  private var lastReportedTopInset: CGFloat = -1
 
   init(flutterViewController: FlutterViewController) {
     self.flutterViewController = flutterViewController
@@ -127,6 +128,8 @@ final class CourseHelperTabBarController: UITabBarController, UITabBarController
       switch call.method {
       case "getTabBarHeight":
         result(Double(self.currentTabBarInset()))
+      case "getSafeAreaTop":
+        result(Double(self.currentSafeAreaTop()))
       case "setTabBarVisible":
         let visible = (call.arguments as? Bool) ?? true
         self.setNativeTabBarVisible(visible, animated: true)
@@ -140,7 +143,7 @@ final class CourseHelperTabBarController: UITabBarController, UITabBarController
           return
         }
         self.selectedIndex = index
-        self.bringFlutterAndTabBarToFront()
+        self.ensureFlutterBehindTabBar()
         result(nil)
       default:
         result(FlutterMethodNotImplemented)
@@ -151,9 +154,9 @@ final class CourseHelperTabBarController: UITabBarController, UITabBarController
   // MARK: - UITabBarControllerDelegate
 
   func tabBarController(_ tabBarController: UITabBarController, didSelect viewController: UIViewController) {
-    bringFlutterAndTabBarToFront()
+    ensureFlutterBehindTabBar()
     DispatchQueue.main.async { [weak self] in
-      self?.bringFlutterAndTabBarToFront()
+      self?.ensureFlutterBehindTabBar()
     }
     tabChannel.invokeMethod("selectTab", arguments: selectedIndex)
     reportTabBarInset(force: true)
@@ -167,7 +170,10 @@ final class CourseHelperTabBarController: UITabBarController, UITabBarController
     addChild(flutterViewController)
     let flutterView = flutterViewController.view!
     flutterView.translatesAutoresizingMaskIntoConstraints = false
-    view.addSubview(flutterView)
+    // 放到最底层，让系统占位页与 Liquid Glass TabBar 容器自然盖在 Flutter 之上。
+    // 之前在 FlutterView 之上再 bring 单个 tabBar，会盖住 iOS 26 的悬浮 TabBar 容器，
+    // 导致底部 Tab 栏直接消失。
+    view.insertSubview(flutterView, at: 0)
     NSLayoutConstraint.activate([
       flutterView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
       flutterView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
@@ -175,20 +181,39 @@ final class CourseHelperTabBarController: UITabBarController, UITabBarController
       flutterView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
     ])
     flutterViewController.didMove(toParent: self)
-    bringFlutterAndTabBarToFront()
+    ensureFlutterBehindTabBar()
+    reportSafeAreaTop(force: true)
   }
 
-  private func bringFlutterAndTabBarToFront() {
+  private func ensureFlutterBehindTabBar() {
     guard isViewLoaded else { return }
-    view.bringSubviewToFront(flutterViewController.view)
-    view.bringSubviewToFront(tabBar)
+    if view.subviews.first !== flutterViewController.view {
+      view.sendSubviewToBack(flutterViewController.view)
+    }
+  }
+
+  // MARK: - 安全区
+
+  private func currentSafeAreaTop() -> CGFloat {
+    guard isViewLoaded else { return 0 }
+    return max(view.safeAreaInsets.top, view.window?.safeAreaInsets.top ?? 0)
+  }
+
+  private func reportSafeAreaTop(force: Bool = false) {
+    guard isViewLoaded else { return }
+    let top = currentSafeAreaTop()
+    if force || abs(top - lastReportedTopInset) > 0.5 {
+      lastReportedTopInset = top
+      tabChannel.invokeMethod("setSafeAreaTop", arguments: Double(top))
+    }
   }
 
   // MARK: - 高度同步与显隐
 
   override func viewDidLayoutSubviews() {
     super.viewDidLayoutSubviews()
-    bringFlutterAndTabBarToFront()
+    ensureFlutterBehindTabBar()
+    reportSafeAreaTop()
     reportTabBarInset()
   }
 

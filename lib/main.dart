@@ -211,6 +211,9 @@ class _MainPageState extends State<MainPage> with RouteAware {
   int _selectedIndex = 0;
   // iOS 原生 TabBar 顶部到屏幕底部的距离；隐藏时为 0
   double _nativeTabBarHeight = 0;
+  // 原生视图直接挂在 UITabBarController 上时，Flutter 侧状态栏安全区可能为 0，
+  // 由原生把顶部安全区高度同步过来，避免标题压到状态栏。
+  double _nativeSafeAreaTop = 0;
 
   bool get _usesNativeTabBar => Platform.isIOS;
 
@@ -225,6 +228,7 @@ class _MainPageState extends State<MainPage> with RouteAware {
       Update.checkUpdate();
       _showSponsorDialog();
       _syncNativeTabBarHeight();
+      _syncNativeSafeAreaTop();
     });
   }
 
@@ -277,8 +281,38 @@ class _MainPageState extends State<MainPage> with RouteAware {
           }
         }
         return null;
+      case 'setSafeAreaTop':
+        final top = call.arguments;
+        if (top is num) {
+          final value = math.max(0.0, top.toDouble());
+          if ((value - _nativeSafeAreaTop).abs() > 0.5 && mounted) {
+            setState(() {
+              _nativeSafeAreaTop = value;
+            });
+          }
+        }
+        return null;
     }
     return null;
+  }
+
+  Future<void> _syncNativeSafeAreaTop() async {
+    if (!_usesNativeTabBar) return;
+    try {
+      final top =
+          await _nativeTabBarChannel.invokeMethod<num>('getSafeAreaTop');
+      if (!mounted || top == null) return;
+      final value = math.max(0.0, top.toDouble());
+      if ((value - _nativeSafeAreaTop).abs() > 0.5) {
+        setState(() {
+          _nativeSafeAreaTop = value;
+        });
+      }
+    } on MissingPluginException {
+      // 非原生宿主环境忽略
+    } catch (e) {
+      logger.w('NativeSafeArea', error: e);
+    }
   }
 
   Future<void> _syncNativeTabBarHeight() async {
@@ -436,10 +470,26 @@ class _MainPageState extends State<MainPage> with RouteAware {
             ),
     );
 
-    if (!useNativeTabBar) return scaffold;
+    if (!useNativeTabBar) {
+      if (_nativeSafeAreaTop <= 0) return scaffold;
+      return MediaQuery(
+        data: mediaQuery.copyWith(
+          padding: mediaQuery.padding.copyWith(
+            top: math.max(mediaQuery.padding.top, _nativeSafeAreaTop),
+          ),
+          viewPadding: mediaQuery.viewPadding.copyWith(
+            top: math.max(mediaQuery.viewPadding.top, _nativeSafeAreaTop),
+          ),
+        ),
+        child: scaffold,
+      );
+    }
 
     // 原生 TabBar 悬浮在 Flutter 视图之上，把它的实际占用高度补进 MediaQuery，
     // 让列表、FAB、SnackBar 自动避开 TabBar，同时背景仍可延伸到玻璃下方。
+    final topPadding = math.max(mediaQuery.padding.top, _nativeSafeAreaTop);
+    final topViewPadding =
+        math.max(mediaQuery.viewPadding.top, _nativeSafeAreaTop);
     final bottomPadding = math.max(
       mediaQuery.padding.bottom,
       _nativeTabBarHeight,
@@ -450,9 +500,14 @@ class _MainPageState extends State<MainPage> with RouteAware {
     );
     return MediaQuery(
       data: mediaQuery.copyWith(
-        padding: mediaQuery.padding.copyWith(bottom: bottomPadding),
-        viewPadding:
-            mediaQuery.viewPadding.copyWith(bottom: bottomViewPadding),
+        padding: mediaQuery.padding.copyWith(
+          top: topPadding,
+          bottom: bottomPadding,
+        ),
+        viewPadding: mediaQuery.viewPadding.copyWith(
+          top: topViewPadding,
+          bottom: bottomViewPadding,
+        ),
       ),
       child: scaffold,
     );
